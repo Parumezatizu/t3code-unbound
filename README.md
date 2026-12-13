@@ -2,12 +2,40 @@
 
 [日本語 README (README.ja.md)](./README.ja.md)
 
-**Unbound** is a zero-dependency, single-binary **Frontier-Only Minimal ACP Harness** for [T3 Code](https://github.com/pingdotgg/t3code), grounded in two empirical findings on modern agent engineering:
+**Unbound** is a zero-dependency, single-binary **Frontier-Only Minimal ACP Harness** for [T3 Code](https://github.com/pingdotgg/t3code). Keep your exact T3 Code UI, Git worktree workflow, and existing host subscriptions—simply select **`Unbound`** in T3 Code's Model Picker to run frontier models without heavy procedural scaffolding.
 
-1. **[Freehand: The Bitter Lesson Comes to Agent Harnesses](https://arxiv.org/abs/2612.02442)** (`microsoft/FreeHand`): Multi-thousand-word procedural system prompts, rigid `Read`/`Edit`/`Grep` tool wrappers, and automatic context compaction act as helpful crutches for weaker models—but become **performance-degrading cages** for frontier models (`GPT-6.3-Astra` / `GPT-6-Astra`, `Claude Opus 5.5` / `Fable 5`, `Gemini 4 Carbon` / `Neon`), where a ~200-word non-prescriptive prompt + single `bash` primitive + editable `transcript.json` + 1-line status meter improves accuracy by **+2.5 to +7.6 pp** while cutting cost and latency.
-2. **[SkillLens](https://arxiv.org/abs/2605.23899)**: Across `SKILL.md` / `CLAUDE.md` bundles, procedural workflow staging (`Step 1: Research -> Step 2: Plan`) degrades frontier reasoning autonomy; only concise **Environment Facts**, **Non-Obvious Failure Traps**, and **Forbidden Boundaries** consistently transfer positive utility.
+## Motivation (Why Build Unbound for T3 Code?)
 
-With **Unbound**, you keep your exact T3 Code UI and workflow: simply select **`Unbound`** in T3 Code's Model Picker to run frontier models directly through a ~195-word minimal contract—reusing your existing host credentials (`Codex`, `OpenCode Go`, `Anthropic`, `Google Gemini`, `OpenAI`, or custom local gateways) with **zero re-login**.
+Mainstream coding-agent harnesses (`Codex CLI`, `Claude Code`, `Gemini CLI`, `OpenCode`) prepend up to ~15,000 tokens of preset instructions and rigid tool schemas (`Read`, `Edit`, `Grep`, fixed timeouts, and automatic threshold compaction) on every turn, plus sprawling repository `CLAUDE.md` / `SKILL.md` checklists. While those presets guide smaller models, they actively **constrain frontier models**, inflating token cost and forcing unnatural multi-call workarounds.
+
+At the same time, switching away from [T3 Code](https://github.com/pingdotgg/t3code) to a separate standalone CLI or desktop app means giving up a unified multi-provider workspace, re-authenticating accounts, and losing companion T3 Code plugins.
+
+**Unbound was built from a single user-centric motivation:**
+> *"Keep the exact same T3 Code UX and already-logged-in subscriptions (`Codex`, `OpenCode Go`, `Gemini`, `Anthropic`, `OpenAI`), and unlock higher frontier-model performance simply by selecting a minimal harness in the picker—while enforcing safety boundaries in the outer runtime (`bubblewrap` + T3 Code permission cards) rather than through prompt lectures."*
+
+## Foundational Research & Prior Technologies
+
+Unbound is an independent Go / [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) implementation directly inspired by and grounded in two studies from Microsoft Research's **AgentOpt** series:
+
+### 1. [Freehand: The Bitter Lesson Comes to Agent Harnesses](https://arxiv.org/abs/2612.02442)
+- **Authors & Links**: Ze-Zi Zeng et al. (Microsoft Research, Dec 2026) · [Paper (`arXiv:2612.02442`)](https://arxiv.org/abs/2612.02442) · [Project Page](https://microsoft.github.io/FreeHand/) · [Original Repo (`microsoft/FreeHand`)](https://github.com/microsoft/FreeHand)
+- **Core Insight (*Crutch-to-Cage Reversal*)**: Give a frontier model only **(1) a ~200-word descriptive prompt**, **(2) a single `bash` interface with model-chosen timeouts**, **(3) self-managed file-backed conversation memory**, and **(4) a passive resource meter**, while keeping permissions and sandboxing in the outer runtime. Across 5 domains and 11 frontier settings, Freehand beat every first-party harness (`Codex`, `Claude Code`, `Gemini CLI`) by **+5.1 points on average** at **49% lower cost** (and **17–62% faster**), whereas weaker models still needed first-party scaffolding:
+
+| Model | Tier | First-Party Harness | Minimal Harness (`Freehand`) | Delta (Terminal-Bench 4) | Effect of Preset Harness |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Gemini 4 Carbon** | Frontier | 49.5% (Gemini CLI) | **57.1%** | **+7.6 pp** | **Cage** (hurts frontier model) |
+| **Claude Opus 5.5** | Frontier | 54.9% (Claude Code) | **61.9%** | **+7.0 pp** | **Cage** (hurts frontier model) |
+| **GPT-6-Astra** | Frontier | 54.6% (Codex) | **57.1%** | **+2.5 pp** | **Cage** (hurts frontier model) |
+| Claude Sonnet 5.5 | Lower-Tier | **41.6%** (Claude Code) | 34.9% | -6.7 pp | **Crutch** (helps lower model) |
+| GPT-6 Sol | Lower-Tier | **34.9%** (Codex) | 29.2% | -5.7 pp | **Crutch** (helps lower model) |
+| DeepSeek V4.1 Flash | Lower-Tier | **28.9%** (DeepSeek) | 23.8% | -5.1 pp | **Crutch** (helps lower model) |
+
+### 2. [SkillLens: From Raw Experience to Skill Consumption](https://arxiv.org/abs/2605.23899)
+- **Authors & Links**: Zisu Huang, Jingwen Xu, Yifan Yang et al. (Fudan University & Microsoft Research, May 2026) · [Paper (`arXiv:2605.23899`)](https://arxiv.org/abs/2605.23899) · [Project Page](https://microsoft.github.io/SkillLens/) · [Original Repo (`microsoft/SkillLens`)](https://github.com/microsoft/SkillLens)
+- **Core Insight**: Reusable `SKILL.md` / `CLAUDE.md` artifacts frequently cause **negative transfer** when filled with generic step-by-step workflow prescriptions. Across domains, positive skill utility is predicted by three concrete dimensions: **(1) failure-mechanism encoding** (non-obvious traps and root causes), **(2) actionable environment specificity** (exact commands, ports, paths), and **(3) a high-risk action blacklist** (forbidden boundaries). Unbound enforces this directly by quarantining legacy `CLAUDE.md` / `SKILL.md` cages and loading only a distilled `<= 250`-word `AGENTS.md`.
+
+### 3. Host Platform & Protocol Ecosystem
+- **[T3 Code (`pingdotgg/t3code`)](https://github.com/pingdotgg/t3code)** & **ACP v1 (`acpRegistry`)**: Unbound speaks native NDJSON-RPC 2.0 ACP v1 over stdio (`initialize`, `session/new`, `session/load`, `session/prompt`, `session/set_config_option`, `session/request_permission`, `session/cancel`) and integrates cleanly into T3 Code's live `settings.json` watcher and Settings UI without modifying T3 Code's core server binary.
 
 ## Key Architecture
 

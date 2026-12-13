@@ -2,12 +2,40 @@
 
 [English README (README.md)](./README.md)
 
-**Unbound** は、[T3 Code](https://github.com/pingdotgg/t3code) の操作感を一切変えずに、**ピッカーでハーネスを選ぶだけで各社フロンティアモデルの本来の推論性能を引き出す**、外部依存ゼロ・単一バイナリの **フロンティア専用ミニマル ACP ハーネス**です。
+**Unbound** は、[T3 Code](https://github.com/pingdotgg/t3code) の操作感を一切変えずに、**ピッカーでハーネスを選ぶだけで各社フロンティアモデルの本来の推論性能を引き出す**、外部依存ゼロ・単一 Go バイナリの **フロンティア専用ミニマル ACP ハーネス**です。
 
-## 設計背景（なぜ従来ハーネスの `SKILL.md` / `CLAUDE.md` を捨てるのか）
+## 開発動機（なぜ T3 Code 向けの新ハーネスを作ったのか）
 
-1. **[Freehand: The Bitter Lesson Comes to Agent Harnesses](https://arxiv.org/abs/2612.02442)** (`microsoft/FreeHand`): 数千語のシステムプロンプト、細分化された `Read`/`Edit`/`Grep` 専用ツール、強制自動コンパクションは、下位モデルにとっては「補助輪（Crutch）」として機能する一方、**各社フロンティアモデル（`GPT-6.3-Astra` / `Claude Opus 5.5` / `Gemini 4 Carbon` 等）にとっては自律探索を縛る「檻（Cage）」** になります。約200語の非処方的プロンプト＋単一 `bash` ツール＋自己編集可能な `transcript.json`＋1行計器だけに削ぎ落とすことで、正解率が **+2.5〜+7.6 ポイント向上** し、トークン消費と実行時間も削減されます。
-2. **[SkillLens](https://arxiv.org/abs/2605.23899)**: 既存の `SKILL.md` や `CLAUDE.md` に含まれる手順強制（「まず調査し、次に計画を立て…」）はフロンティアモデルの柔軟な戦略選択を阻害し、真に有効なのは **① 環境固有の事実（コマンド・ポート・構成） ② 非自明な失敗の罠（Traps） ③ 絶対禁止境界（Blacklist）** の3要素のみであることが実証されています。
+既存の主要なエージェントハーネス（`Codex CLI`、`Claude Code`、`Gemini CLI`、`OpenCode` 等）は、毎ターン最大で約 15,000 トークンに及ぶ手順規則や細分化された専用ツール定義（`Read` / `Edit` / `Grep`、固定タイムアウト、閾値ベースの強制自動要約）、さらにリポジトリ内の長大な `CLAUDE.md` / `SKILL.md` をモデルへ注入します。これらは下位モデルが迷わないための「補助輪」としては有効ですが、**推論能力の高い各社フロンティアモデルにとっては自律的な戦略選択を妨げる「檻（Cage）」** となり、精度低下とトークンコスト増大を招きます。
+
+一方で、最小ハーネスを使うために [T3 Code](https://github.com/pingdotgg/t3code) から別の専用 CLI や別アプリへ乗り換えるのは、統一 UI・Git worktree 管理・承認カード・既存サブスク認証やプラグイン資産を手放すことになり本末転倒です。
+
+**Unbound の開発動機はシンプルです：**
+> **「1 ユーザーとして、今までと全く同じ T3 Code の操作感・ログイン済みサブスク認証のまま、フロンティアモデルを使うときにモデルピッカーで『Unbound』を選択するだけで、手順の檻を外してモデルの性能を引き上げ、同時に安全境界（`bubblewrap` 隔離＋T3 Code 承認カード）は実行環境側で確実に守ること」**
+
+## 元となった技術・先行研究（Theoretical Foundation & Credits）
+
+Unbound は、Microsoft Research の **AgentOpt** シリーズで発表された 2 つの実証研究の知見をベースに、[T3 Code](https://github.com/pingdotgg/t3code) の [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) 向けに独自実装した単一バイナリ（Go）ハーネスです。
+
+### 1. [Freehand: The Bitter Lesson Comes to Agent Harnesses](https://arxiv.org/abs/2612.02442)
+- **著者・一次情報**: Ze-Zi Zeng ら（Microsoft Research ほか, 2026年12月） · [論文 (`arXiv:2612.02442`)](https://arxiv.org/abs/2612.02442) · [Project Page](https://microsoft.github.io/FreeHand/) · [GitHub (`microsoft/FreeHand`)](https://github.com/microsoft/FreeHand)
+- **核心的知見（「補助輪」から「檻」への逆転現象）**: タスクの解き方（手順・ツール作成・コマンド待機時間・記憶の整理）を人間が先回りして固定せず、モデルに **① 約200語のランタイム説明プロンプト ② モデル自身がタイムアウトを指定できる単一 `bash` ③ 自己編集可能なファイルベースの会話履歴 ④ 使用量・コスト・経過時間の受動メーター** だけを渡し、権限やサンドボックス等の「安全境界」はプロンプトではなく外側の実行環境で担保する設計です。5 分野・11 設定の評価すべてにおいて各社純正ハーネス（`Codex`, `Claude Code`, `Gemini CLI`）を **平均 +5.1 ポイント上回り、コストを平均 49% 削減**（実行時間も他ハーネス比で高速化）した一方、下位モデルでは純正ハーネスの方が高いスコアを示しました。
+
+| モデル | モデル階層 | 各社純正ハーネス | 最小ハーネス (`Freehand`) | スコア差分 (Terminal-Bench 4) | 作り込みハーネスの作用 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Gemini 4 Carbon** | フロンティア | 49.5% (Gemini CLI) | **57.1%** | **+7.6 pt** | **檻（Cage）**: 最先端モデルを阻害 |
+| **Claude Opus 5.5** | フロンティア | 54.9% (Claude Code) | **61.9%** | **+7.0 pt** | **檻（Cage）**: 最先端モデルを阻害 |
+| **GPT-6-Astra** | フロンティア | 54.6% (Codex) | **57.1%** | **+2.5 pt** | **檻（Cage）**: 最先端モデルを阻害 |
+| Claude Sonnet 5.5 | 下位・軽量 | **41.6%** (Claude Code) | 34.9% | -6.7 pt | **補助輪（Crutch）**: 下位モデルを支援 |
+| GPT-6 Sol | 下位・軽量 | **34.9%** (Codex) | 29.2% | -5.7 pt | **補助輪（Crutch）**: 下位モデルを支援 |
+| DeepSeek V4.1 Flash | 下位・軽量 | **28.9%** (DeepSeek) | 23.8% | -5.1 pt | **補助輪（Crutch）**: 下位モデルを支援 |
+
+### 2. [SkillLens: From Raw Experience to Skill Consumption](https://arxiv.org/abs/2605.23899)
+- **著者・一次情報**: Zisu Huang, Jingwen Xu, Yifan Yang ら（復旦大学 & Microsoft Research, 2026年5月） · [論文 (`arXiv:2605.23899`)](https://arxiv.org/abs/2605.23899) · [Project Page](https://microsoft.github.io/SkillLens/) · [GitHub (`microsoft/SkillLens`)](https://github.com/microsoft/SkillLens)
+- **核心的知見**: 推論時に読み込ませる `SKILL.md` / `CLAUDE.md` 等のスキル記述は、汎用的な作業手順（「Step 1: 調査 → Step 2: 計画…」）を詰め込むとむしろ **負の転移（Negative Transfer）** を引き起こすことが体系的に示されました。実際に性能向上に寄与するテキスト特徴は **① 失敗メカニズムの明文化（非自明な罠と原因） ② 実行可能な具体性（正確なコマンド・ポート・構成） ③ 高リスク操作のブラックリスト（禁止境界）** の 3 要素に集約されます。Unbound はこの知見に基づき、既存の `CLAUDE.md` / `SKILL.md` を自動隔離した上で、上記 3 要素だけを 250 語以下に凝縮した `AGENTS.md` のみを注入します。
+
+### 3. ホスト基盤・プロトコルエコシステム
+- **[T3 Code (`pingdotgg/t3code`)](https://github.com/pingdotgg/t3code)** および **ACP v1 (`acpRegistry`)**: T3 Code 本体のバイナリを改変することなく、標準の ACP v1 stdio プロトコル（`initialize`, `session/new`, `session/load`, `session/prompt`, `session/set_config_option`, `session/request_permission`, `session/cancel`）と `settings.json` のライブ監視機構にネイティブ統合しています。
 
 ## 主な特徴
 
