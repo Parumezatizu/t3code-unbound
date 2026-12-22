@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Environment & Commands
-- Go 1.19+ zero-dependency single binary (`go.mod`): build with `CGO_ENABLED=0 go build ./cmd/unbound`, test with `go test -race ./...`.
+- Go 1.22+ zero-dependency single binary (`go.mod`): build with `CGO_ENABLED=0 go build ./cmd/unbound`, test with `go test -race ./...`.
 - ACP stdio agent runs via `unbound acp` (NDJSON on `stdout`, diagnostics on `stderr`).
 - Embedded Web Workbench binds `127.0.0.1:18795` (`unbound serve`); optional `t3code-quota-plugin` listens on `127.0.0.1:18793`.
 

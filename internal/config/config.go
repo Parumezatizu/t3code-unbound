@@ -321,6 +321,7 @@ func cloneConfig(c Config) Config {
 	raw, _ := json.Marshal(c)
 	var out Config
 	_ = json.Unmarshal(raw, &out)
+	normalize(&out)
 	return out
 }
 
