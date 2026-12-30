@@ -4,31 +4,58 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${UNBOUND_INSTALL_DIR:-$HOME/.t3/unbound}"
 T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
+BIND_HOST="${UNBOUND_HOST:-127.0.0.1}"
 PORT="${UNBOUND_PORT:-18795}"
 WITH_SERVICE=1
 INSTALL_CLIENT=1
 
 usage() {
   cat <<EOF
-Usage: ./install.sh [--no-service] [--no-client] [--help]
+Usage: ./install.sh [--no-service] [--no-client] [--host <addr>] [--lan] [--help]
+
+Options:
+  --host <addr>         Workbench bind address (default: 127.0.0.1)
+  --lan                 Bind Workbench on 0.0.0.0 for LAN/Tailscale access
+  --no-service          Skip user systemd unit setup
+  --no-client           Skip T3 Code client UI companion injection
 
 Environment variables:
   UNBOUND_INSTALL_DIR   Target binary directory (default: ~/.t3/unbound)
   T3CODE_HOME           T3 Code home directory (default: ~/.t3)
+  UNBOUND_HOST          Workbench HTTP bind host (default: 127.0.0.1; set 0.0.0.0 for LAN)
   UNBOUND_PORT          Local Workbench HTTP port (default: 18795)
   T3_CLIENT_INDEX_HTML  Optional explicit path to T3 Code client index.html
 EOF
 }
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --no-service) WITH_SERVICE=0 ;;
     --no-client) INSTALL_CLIENT=0 ;;
     --inject-client) INSTALL_CLIENT=1 ;;
+    --lan) BIND_HOST="0.0.0.0" ;;
+    --host)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --host requires an address argument" >&2
+        usage >&2
+        exit 2
+      fi
+      BIND_HOST="$2"
+      shift
+      ;;
+    --host=*)
+      BIND_HOST="${1#*=}"
+      ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "Error: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
+    *) echo "Error: unknown option '$1'" >&2; usage >&2; exit 2 ;;
   esac
+  shift
 done
+
+if [[ -z "$BIND_HOST" ]] || ! [[ "$BIND_HOST" =~ ^[A-Za-z0-9.:_-]+$ ]]; then
+  echo "Error: invalid bind host '$BIND_HOST'" >&2
+  exit 1
+fi
 
 if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
   echo "Error: UNBOUND_PORT must be an integer between 1 and 65535 (got '$PORT')" >&2
@@ -45,7 +72,7 @@ elif [[ -x "/usr/local/go/bin/go" ]]; then
 fi
 
 if [[ -z "$GO_BIN" ]]; then
-  echo "Error: Go 1.19+ toolchain not found in PATH or ~/.local/go/bin/go" >&2
+  echo "Error: Go 1.22+ toolchain not found in PATH or ~/.local/go/bin/go" >&2
   exit 1
 fi
 
@@ -79,7 +106,7 @@ fi
 "$INSTALL_DIR/unbound" register-t3 "${REGISTER_ARGS[@]}"
 
 if [[ "$WITH_SERVICE" == "1" ]] && command -v systemctl >/dev/null 2>&1; then
-  echo "[3/4] Installing user systemd service t3-unbound.service on 127.0.0.1:${PORT}..."
+  echo "[3/4] Installing user systemd service t3-unbound.service on ${BIND_HOST}:${PORT}..."
   UNIT_DIR="$HOME/.config/systemd/user"
   mkdir -p "$UNIT_DIR"
   cat > "$UNIT_DIR/t3-unbound.service" <<UNIT
@@ -89,7 +116,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart="${INSTALL_DIR}/unbound" serve --host 0.0.0.0 --port ${PORT} --t3-home "${T3_HOME}" --binary-path "${INSTALL_DIR}/unbound"
+ExecStart="${INSTALL_DIR}/unbound" serve --host ${BIND_HOST} --port ${PORT} --t3-home "${T3_HOME}" --binary-path "${INSTALL_DIR}/unbound"
 Restart=on-failure
 RestartSec=3
 

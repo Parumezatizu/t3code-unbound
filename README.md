@@ -57,7 +57,7 @@ Unbound is designed for **seamless dual-mode operation** with [`Parumezatizu/t3c
 
 ## Quick Start
 
-Requirements: Linux / macOS with **Go 1.19+** (optional: `bubblewrap` / `bwrap` on Linux for kernel mount-namespace isolation).
+Requirements: Linux / macOS with **Go 1.22+** (optional: `bubblewrap` / `bwrap` on Linux for kernel mount-namespace isolation).
 
 ```bash
 git clone https://github.com/Parumezatizu/t3code-unbound.git
@@ -71,7 +71,7 @@ cd t3code-unbound
 3. Starts or restarts the local Web Workbench user service (`t3-unbound.service`) on `http://127.0.0.1:18795`.
 4. Runs `unbound doctor` to confirm discovered host credentials, `bwrap` availability, and `t3code-quota-plugin` status.
 
-Optional environment overrides: `T3CODE_HOME` (default `~/.t3`), `UNBOUND_INSTALL_DIR` (default `~/.t3/unbound`), `UNBOUND_PORT` (default `18795`).
+Optional environment overrides: `T3CODE_HOME` (default `~/.t3`), `UNBOUND_INSTALL_DIR` (default `~/.t3/unbound`), `UNBOUND_HOST` (default `127.0.0.1`; pass `--lan` or `UNBOUND_HOST=0.0.0.0` to expose on LAN/Tailscale), `UNBOUND_PORT` (default `18795`).
 
 ## CLI & T3 Code Slash Commands
 

@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -548,6 +551,19 @@ func (s *Server) handleT3Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+const (
+	CSRFHeaderName  = "X-Unbound-Request"
+	CSRFHeaderValue = "1"
+)
+
+var (
+	rfc1918Prefix10  = netip.MustParsePrefix("10.0.0.0/8")
+	rfc1918Prefix172 = netip.MustParsePrefix("172.16.0.0/12")
+	rfc1918Prefix192 = netip.MustParsePrefix("192.168.0.0/16")
+	tailscaleCGNAT   = netip.MustParsePrefix("100.64.0.0/10")
+	ipv6ULAPrefix    = netip.MustParsePrefix("fc00::/7")
+)
+
 func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isPrivateOrLoopbackRemote(r.RemoteAddr) {
@@ -555,33 +571,68 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 			return
 		}
 		origin := r.Header.Get("Origin")
-		if isAllowedLocalOrigin(origin) {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if origin != "" {
+			if isAllowedLocalOrigin(origin) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+CSRFHeaderName)
+			} else if r.Method == http.MethodOptions || strings.HasPrefix(r.URL.Path, "/api/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+				writeErr(w, http.StatusForbidden, "forbidden: untrusted origin")
+				return
+			}
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if strings.TrimSpace(r.Header.Get(CSRFHeaderName)) != CSRFHeaderValue {
+				writeErr(w, http.StatusForbidden, "forbidden: missing required "+CSRFHeaderName+" header")
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// isAllowedLocalOrigin permits T3 Code running on localhost, 127.0.0.1, private LAN, or Tailscale CGNAT (100.64.0.0/10 :3773).
+// isAllowedLocalOrigin permits T3 Code running on localhost, loopback, RFC1918 private LAN,
+// Tailscale CGNAT (100.64.0.0/10), or IPv6 ULA / Tailscale (fc00::/7).
 func isAllowedLocalOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
-	low := strings.ToLower(origin)
-	return strings.HasPrefix(low, "http://127.0.0.1:") ||
-		strings.HasPrefix(low, "http://localhost:") ||
-		strings.HasPrefix(low, "http://100.") ||
-		strings.HasPrefix(low, "https://100.") ||
-		strings.HasPrefix(low, "http://192.168.") ||
-		low == "http://127.0.0.1" ||
-		low == "http://localhost"
+	u, err := url.Parse(origin)
+	if err != nil || u == nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if u.Opaque != "" || u.User != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if portStr := u.Port(); portStr != "" {
+		p, err := strconv.Atoi(portStr)
+		if err != nil || p < 1 || p > 65535 {
+			return false
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || addr.Zone() != "" {
+		return false
+	}
+	return isAllowedLocalAddr(addr)
 }
 
 func readJSONBody(r *http.Request, dst interface{}) error {
@@ -606,24 +657,45 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	})
 }
 
-func isPrivateOrLoopbackRemote(remoteAddr string) bool {
-	if remoteAddr == "" {
+func isAllowedLocalAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
 		return true
+	}
+	if addr.Is4() {
+		return rfc1918Prefix10.Contains(addr) ||
+			rfc1918Prefix172.Contains(addr) ||
+			rfc1918Prefix192.Contains(addr) ||
+			tailscaleCGNAT.Contains(addr)
+	}
+	if addr.Is6() {
+		return ipv6ULAPrefix.Contains(addr)
+	}
+	return false
+}
+
+func isPrivateOrLoopbackRemote(remoteAddr string) bool {
+	remoteAddr = strings.TrimSpace(remoteAddr)
+	if remoteAddr == "" {
+		return false
 	}
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		host = remoteAddr
+		host = strings.Trim(remoteAddr, "[]")
 	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if idx := strings.IndexByte(host, '%'); idx >= 0 {
+		host = host[:idx]
+	}
+	ip := net.ParseIP(host)
 	if ip == nil {
-		return true
+		return false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() {
-		return true
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
 	}
-	// Tailscale CGNAT 100.64.0.0/10
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
-		return true
-	}
-	return false
+	return isAllowedLocalAddr(addr)
 }

@@ -1,3 +1,3 @@
 module github.com/Parumezatizu/t3code-unbound
 
-go 1.19
+go 1.22

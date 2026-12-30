@@ -992,6 +992,9 @@ func (s *Session) handleSlashCommand(cmdLine string, isACP bool) (bool, string) 
 	case "/trust":
 		meta := s.Meta()
 		cfg := s.engine.cfgMgr.Get()
+		if cfg.TrustedProjects == nil {
+			cfg.TrustedProjects = map[string]string{}
+		}
 		cfg.TrustedProjects[meta.WorktreeRoot] = "trusted"
 		_ = s.engine.cfgMgr.Save(cfg)
 		ag := agentsmd.LoadContext(s.engine.cfgMgr.HomeDir(), meta.CurrentCwd, true)

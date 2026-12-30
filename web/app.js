@@ -274,9 +274,12 @@
   }
 
   async function apiJSON(path, opts) {
-    const res = await fetch(path, Object.assign({
-      headers: { "Content-Type": "application/json" }
-    }, opts || {}));
+    const init = Object.assign({}, opts || {});
+    init.headers = Object.assign({
+      "Content-Type": "application/json",
+      "X-Unbound-Request": "1"
+    }, (opts && opts.headers) || {});
+    const res = await fetch(path, init);
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.error || ("HTTP " + res.status));

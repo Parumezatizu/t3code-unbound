@@ -234,13 +234,19 @@
   }
 
   async function fetchJSON(url, method, body) {
-    var init = { method: method || "GET", cache: "no-store" };
+    var m = (method || "GET").toUpperCase();
+    var init = { method: m, cache: "no-store" };
     if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
       init.signal = AbortSignal.timeout(5000);
     }
-    if (body !== undefined) {
-      init.headers = { "Content-Type": "application/json" };
-      init.body = JSON.stringify(body);
+    if (body !== undefined || (m !== "GET" && m !== "HEAD")) {
+      init.headers = {
+        "Content-Type": "application/json",
+        "X-Unbound-Request": "1"
+      };
+      if (body !== undefined) {
+        init.body = JSON.stringify(body);
+      }
     }
     var res = await fetch(url, init);
     if (!res.ok) throw new Error("HTTP " + res.status);

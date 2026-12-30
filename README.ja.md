@@ -57,7 +57,7 @@ Unbound は [`Parumezatizu/t3code-quota-plugin`](https://github.com/Parumezatizu
 
 ## インストール方法
 
-必要環境: Linux / macOS、**Go 1.19 以上**（Linux では `bubblewrap` (`bwrap`) があるとマウント名前空間隔離も自動有効化されます）。
+必要環境: Linux / macOS、**Go 1.22 以上**（Linux では `bubblewrap` (`bwrap`) があるとマウント名前空間隔離も自動有効化されます）。
 
 ```bash
 git clone https://github.com/Parumezatizu/t3code-unbound.git
@@ -71,7 +71,7 @@ cd t3code-unbound
 3. ローカル管理画面 `t3-unbound.service`（`http://127.0.0.1:18795`）のユーザー systemd 登録・再起動反映
 4. `unbound doctor` による認証情報・`bwrap`・`t3code-quota-plugin` 連携状態の診断表示
 
-任意の環境変数: `T3CODE_HOME`（既定 `~/.t3`）、`UNBOUND_INSTALL_DIR`（既定 `~/.t3/unbound`）、`UNBOUND_PORT`（既定 `18795`）。
+任意の環境変数: `T3CODE_HOME`（既定 `~/.t3`）、`UNBOUND_INSTALL_DIR`（既定 `~/.t3/unbound`）、`UNBOUND_HOST`（既定 `127.0.0.1`。LAN/Tailscale 公開時は `--lan` または `UNBOUND_HOST=0.0.0.0` を指定）、`UNBOUND_PORT`（既定 `18795`）。
 
 ## CLI・T3 Code スラッシュコマンド
 
