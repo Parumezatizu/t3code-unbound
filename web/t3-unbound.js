@@ -1,6 +1,9 @@
 (function () {
   "use strict";
   if (window.__T3_UNBOUND_COMPANION__) return;
+  try {
+    if (new URLSearchParams(window.location.search).get("lite") === "1") return;
+  } catch (_) {}
   window.__T3_UNBOUND_COMPANION__ = true;
 
   var isJA = ((document.documentElement.lang || navigator.language || "").toLowerCase().indexOf("ja") === 0);
@@ -224,6 +227,13 @@
   var modelFilterQuery = "";
   var loading = false;
   var queued = false;
+  var queuedTimer = null;
+  var lastSyncAt = -1e9;
+  var lastRefreshAt = 0;
+  var refreshTimer = null;
+  var REFRESH_VISIBLE_MS = 120000;
+  var REFRESH_HIDDEN_MS = 300000;
+  var SYNC_MIN_INTERVAL_MS = 150;
 
   function visible(n) {
     return !!(n && n.getClientRects && n.getClientRects().length && getComputedStyle(n).visibility !== "hidden");
@@ -278,6 +288,7 @@
       if (!apiBase) apiBase = candidates[0];
       online = !!(live && live.config);
       state = online ? live : (snap && snap.config ? snap : state);
+      lastRefreshAt = Date.now();
       if (dialog.open) renderDialog();
       if (standaloneTabActive) renderStandaloneEmbed();
       schedule();
@@ -494,12 +505,26 @@
     return wrap;
   }
 
+  function scheduleRefresh(delay) {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(function () {
+      refreshTimer = null;
+      if (document.hidden) {
+        scheduleRefresh(REFRESH_HIDDEN_MS);
+        return;
+      }
+      Promise.resolve(refresh()).catch(function () {}).then(function () {
+        scheduleRefresh();
+      });
+    }, typeof delay === "number" ? delay : (document.hidden ? REFRESH_HIDDEN_MS : REFRESH_VISIBLE_MS));
+  }
+
   function openModelModal() {
     renderDialog();
     if (!dialog.open) {
       try { dialog.showModal(); } catch (_) { dialog.setAttribute("open", ""); }
     }
-    if (!state) refresh();
+    if (!state || Date.now() - lastRefreshAt > 30000) refresh();
     schedule();
   }
 
@@ -662,6 +687,7 @@
   }
 
   function sync() {
+    if (document.hidden) return;
     if (root.inert) root.inert = false;
     if (root.hasAttribute("inert")) root.removeAttribute("inert");
     if (root.getAttribute("aria-hidden") === "true") root.removeAttribute("aria-hidden");
@@ -760,12 +786,22 @@
   }
 
   function schedule() {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(function () {
-      queued = false;
-      sync();
-    });
+    if (document.hidden || queued || queuedTimer) return;
+    var wait = Math.max(0, SYNC_MIN_INTERVAL_MS - (Date.now() - lastSyncAt));
+    if (wait === 0) {
+      queued = true;
+      requestAnimationFrame(function () {
+        queued = false;
+        if (document.hidden) return;
+        lastSyncAt = Date.now();
+        sync();
+      });
+      return;
+    }
+    queuedTimer = setTimeout(function () {
+      queuedTimer = null;
+      schedule();
+    }, wait);
   }
 
   navBtn.addEventListener("click", function (e) {
@@ -831,7 +867,16 @@
 
     refresh();
     schedule();
-    setInterval(refresh, 30000);
+    scheduleRefresh();
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) {
+        if (Date.now() - lastRefreshAt > 60000) refresh();
+        schedule();
+        scheduleRefresh();
+      } else {
+        scheduleRefresh(REFRESH_HIDDEN_MS);
+      }
+    });
   }
 
   if (document.readyState === "loading") {

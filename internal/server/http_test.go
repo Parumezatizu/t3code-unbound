@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -196,7 +197,7 @@ func TestIsPrivateOrLoopbackRemoteFailClosed(t *testing.T) {
 		{"10.1.2.3:1234", true},
 		{"172.20.0.5:1234", true},
 		{"192.168.10.20:1234", true},
-		{"100.90.196.126:44321", true},
+		{"100.64.1.23:44321", true},
 		{"[fd7a:115c:a1e0::5]:44321", true},
 
 		// Fail-closed cases (empty, unparseable, hostname, public IPs)
@@ -319,14 +320,14 @@ func TestSecurityBoundariesCSRFOriginAndRemoteEnforcement(t *testing.T) {
 	// 5. Legitimate Tailscale Origin + X-Unbound-Request: 1 succeeds and exposes header in preflight
 	{
 		pre := httptest.NewRequest(http.MethodOptions, "/api/config", nil)
-		pre.RemoteAddr = "100.90.196.126:50002"
-		pre.Header.Set("Origin", "http://100.90.196.126:3773")
+		pre.RemoteAddr = "100.64.1.23:50002"
+		pre.Header.Set("Origin", "http://100.64.1.23:3773")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, pre)
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("expected 204 for legitimate Tailscale Origin preflight, got %d", rec.Code)
 		}
-		if rec.Header().Get("Access-Control-Allow-Origin") != "http://100.90.196.126:3773" {
+		if rec.Header().Get("Access-Control-Allow-Origin") != "http://100.64.1.23:3773" {
 			t.Fatalf("missing ACAO for legitimate Tailscale Origin")
 		}
 		if !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), CSRFHeaderName) {
@@ -334,8 +335,8 @@ func TestSecurityBoundariesCSRFOriginAndRemoteEnforcement(t *testing.T) {
 		}
 
 		postReq := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString(`{"gateGitPush":false}`))
-		postReq.RemoteAddr = "100.90.196.126:50002"
-		postReq.Header.Set("Origin", "http://100.90.196.126:3773")
+		postReq.RemoteAddr = "100.64.1.23:50002"
+		postReq.Header.Set("Origin", "http://100.64.1.23:3773")
 		postReq.Header.Set("Content-Type", "application/json")
 		postReq.Header.Set(CSRFHeaderName, CSRFHeaderValue)
 		postRec := httptest.NewRecorder()
@@ -346,5 +347,47 @@ func TestSecurityBoundariesCSRFOriginAndRemoteEnforcement(t *testing.T) {
 		if cfgMgr.Get().GateGitPush {
 			t.Fatalf("expected GateGitPush updated to false on valid authenticated request")
 		}
+	}
+}
+
+func TestWriteJSONReqGzipNegotiation(t *testing.T) {
+	largePayload := map[string]interface{}{
+		"data": strings.Repeat("x", 4096),
+	}
+
+	// Without Accept-Encoding: plain JSON
+	reqPlain := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	recPlain := httptest.NewRecorder()
+	writeJSONReq(recPlain, reqPlain, http.StatusOK, largePayload)
+	if recPlain.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected no Content-Encoding for plain request, got %q", recPlain.Header().Get("Content-Encoding"))
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(recPlain.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("unmarshal plain body: %v", err)
+	}
+
+	// With Accept-Encoding: gzip
+	reqGzip := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	reqGzip.Header.Set("Accept-Encoding", "gzip")
+	recGzip := httptest.NewRecorder()
+	writeJSONReq(recGzip, reqGzip, http.StatusOK, largePayload)
+	if recGzip.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding, got %q", recGzip.Header().Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(recGzip.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer gz.Close()
+	decompressed, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatalf("read gzip body: %v", err)
+	}
+	if string(decompressed) != recPlain.Body.String() {
+		t.Fatalf("gzip payload mismatch after decompression")
+	}
+	if recPlain.Body.Len() <= recGzip.Body.Len() {
+		t.Fatalf("expected gzip body (%d) smaller than plain body (%d)", recGzip.Body.Len(), recPlain.Body.Len())
 	}
 }
